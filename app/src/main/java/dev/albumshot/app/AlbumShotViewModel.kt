@@ -110,8 +110,15 @@ class AlbumShotViewModel(application: Application) : AndroidViewModel(applicatio
                 val albumId = albumStore.getAlbumId() ?: photosClient
                     .createAlbum(accessToken, ALBUM_TITLE)
                     .also(albumStore::saveAlbumId)
-                val uploadToken = photosClient.uploadMediaBytes(accessToken, file)
-                photosClient.createMediaItem(accessToken, albumId, uploadToken, file.name)
+                val uploadFile = withContext(Dispatchers.IO) {
+                    createExifNormalizedJpeg(getApplication(), file)
+                }
+                try {
+                    val uploadToken = photosClient.uploadMediaBytes(accessToken, uploadFile)
+                    photosClient.createMediaItem(accessToken, albumId, uploadToken, file.name)
+                } finally {
+                    uploadFile.delete()
+                }
             }.onSuccess {
                 file.delete()
                 _uiState.update {

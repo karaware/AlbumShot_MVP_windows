@@ -3,7 +3,8 @@ package dev.albumshot.app.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -55,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.albumshot.app.AlbumShotUiState
 import dev.albumshot.app.AlbumShotViewModel
 import dev.albumshot.app.UploadState
+import dev.albumshot.app.decodeExifOrientedBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -151,12 +153,28 @@ private fun CameraScreen(
     onPhotoCaptured: (File) -> Unit,
 ) {
     val context = LocalContext.current
+    var targetRotation by remember { mutableStateOf(Surface.ROTATION_0) }
     val imageCapture = remember {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .build()
     }
     var captureError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(context) {
+        val orientationListener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                targetRotation = orientation.toSurfaceRotation()
+            }
+        }
+        if (orientationListener.canDetectOrientation()) {
+            orientationListener.enable()
+        }
+        onDispose {
+            orientationListener.disable()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -194,6 +212,7 @@ private fun CameraScreen(
                     takePhoto(
                         context = context,
                         imageCapture = imageCapture,
+                        targetRotation = targetRotation,
                         onSuccess = onPhotoCaptured,
                         onError = { captureError = it },
                     )
@@ -216,7 +235,7 @@ private fun PhotoPreviewScreen(
 
     LaunchedEffect(photoFile) {
         imageBitmap = withContext(Dispatchers.IO) {
-            photoFile?.path?.let(BitmapFactory::decodeFile)?.asImageBitmap()
+            photoFile?.let(::decodeExifOrientedBitmap)?.asImageBitmap()
         }
     }
 
@@ -382,11 +401,13 @@ private fun ErrorText(message: String) {
 private fun takePhoto(
     context: Context,
     imageCapture: ImageCapture,
+    targetRotation: Int,
     onSuccess: (File) -> Unit,
     onError: (String) -> Unit,
 ) {
     val file = createTempPhotoFile(context)
     val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
+    imageCapture.targetRotation = targetRotation
     imageCapture.takePicture(
         outputOptions,
         ContextCompat.getMainExecutor(context),
@@ -407,5 +428,14 @@ private fun createTempPhotoFile(context: Context): File {
     val dir = File(context.cacheDir, "albumshot").apply { mkdirs() }
     val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     return File(dir, "AlbumShot_$timestamp.jpg")
+}
+
+private fun Int.toSurfaceRotation(): Int {
+    return when (this) {
+        in 45 until 135 -> Surface.ROTATION_270
+        in 135 until 225 -> Surface.ROTATION_180
+        in 225 until 315 -> Surface.ROTATION_90
+        else -> Surface.ROTATION_0
+    }
 }
 
